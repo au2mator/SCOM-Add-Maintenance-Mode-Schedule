@@ -8,6 +8,7 @@
 # v 1.1 Powershell 7 ready, v1.4 Template
 # v 2.0 Migrated to Code Template V 2.0 (au2mator Hook, a2m_ variables, KeyVault/Stored/Other authentication,
 #       multi language mails via Graph API or SMTP, multi language end user texts, log levels)
+# v 2.1 Bugfixes: -ErrorAction Stop for SCOM cmdlets, error if no class instance found, escaped $select in Teams Card URL
 #
 # Init Release: 03.02.2020
 # Last Update: 07.12.2026
@@ -1071,7 +1072,8 @@ Function Send-TeamsCard ($ServiceName, $Recipient, $RequestID, $RequestStatus, $
     if ($ToChannel) {
         Write-au2matorLog -Type INFO -Text "Send Card to Channel"
         #Get ID for the Team
-        $URLgetteamid = "https://graph.microsoft.com/v1.0/groups?$select=id,resourceProvisioningOptions,displayName"
+        # Fix v2.1: escape $select so it is sent to Graph instead of being expanded as an (empty) PowerShell variable
+        $URLgetteamid = "https://graph.microsoft.com/v1.0/groups?`$select=id,resourceProvisioningOptions,displayName"
         $TeamID = ((Invoke-RestMethod -Method GET -Uri $URLgetteamid  -Headers $headers).value | Where-Object -property displayName -value $TeamName -eq).id
 
 
@@ -1202,11 +1204,15 @@ try {
     Write-au2matorLog -Type INFO -Text "Calculated Duration: $duration"
 
     try {
-        $ClassID = (Get-SCOMClassInstance -DisplayName $c_DA |  Select-Object -First 1 ID).ID.guid
+        # Fix v2.1: -ErrorAction Stop so query errors land in the catch block
+        $ClassID = (Get-SCOMClassInstance -DisplayName $c_DA -ErrorAction Stop |  Select-Object -First 1 ID).ID.guid
+        # Fix v2.1: no class instance found -> report FailedClassID instead of a misleading schedule error later
+        if (-not $ClassID) { throw "No SCOM class instance found with DisplayName '$c_DA'" }
         Write-au2matorLog -Type INFO -Text "Queried Class ID: $ClassID"
 
         try {
-            New-SCOMMaintenanceSchedule -Name "au2mator RequestID: $RequestID" -ActiveStartTime $c_StartDate -ActiveEndDate $c_EndDate -MonitoringObjects $ClassID -Duration $duration -ReasonCode $c_Category -FreqType 1 -Enabled
+            # Fix v2.1: -ErrorAction Stop so a failed schedule creation lands in the catch block (reported COMPLETED before)
+            New-SCOMMaintenanceSchedule -Name "au2mator RequestID: $RequestID" -ActiveStartTime $c_StartDate -ActiveEndDate $c_EndDate -MonitoringObjects $ClassID -Duration $duration -ReasonCode $c_Category -FreqType 1 -Enabled -ErrorAction Stop
             Write-au2matorLog -Type INFO -Text "Maintenance Schedule added for $c_DA"
 
             $Placeholders = @{ DA = $c_DA }
